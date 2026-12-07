@@ -37,6 +37,7 @@ private final class MemoryLookupProbe {
     struct Request {
         let query: String
         let byteLimit: Int
+        let scope: GPTLiveMemoryCoordinator.TurnScope
     }
 
     private(set) var requests: [Request] = []
@@ -44,9 +45,9 @@ private final class MemoryLookupProbe {
     private(set) var active = 0
     private(set) var maximumActive = 0
 
-    func lookup(_ query: String, _ byteLimit: Int) async throws -> String {
+    func lookup(_ query: String, _ byteLimit: Int, _ scope: GPTLiveMemoryCoordinator.TurnScope) async throws -> String {
         let number = requests.count
-        requests.append(Request(query: query, byteLimit: byteLimit))
+        requests.append(Request(query: query, byteLimit: byteLimit, scope: scope))
         active += 1
         maximumActive = max(maximumActive, active)
         defer { active -= 1 }
@@ -94,7 +95,7 @@ private final class MemoryCoordinatorHarness {
         self.backend = backend
         self.permission = permission
         coordinator = GPTLiveMemoryCoordinator(
-            lookup: { query, bytes, _ in try await backend.lookup(query, bytes) },
+            lookup: { query, bytes, scope, _ in try await backend.lookup(query, bytes, scope) },
             canUseMemory: { permission.allowed },
             deliver: { text in
                 permission.attempted.append(text)
@@ -140,6 +141,38 @@ private final class MemoryCoordinatorHarness {
 
 @MainActor
 final class GPTLiveMemoryCoordinatorTests: XCTestCase {
+    func testRevisionsStayMonotonicAcrossReconnectAndStartFreshInAnotherCall() async {
+        let h = MemoryCoordinatorHarness(minimumInterval: 0)
+        defer { h.close() }
+        let first = UUID()
+        h.coordinator.begin(callID: first)
+        await h.ask("First question")
+        h.backend.answer(0, "first answer")
+        await h.drain()
+        h.coordinator.end()
+        h.coordinator.begin(callID: first)
+        await h.ask("After reconnect")
+        h.backend.answer(1, "second answer")
+        await h.drain()
+        let second = UUID()
+        h.coordinator.begin(callID: second)
+        await h.ask("Another call")
+        XCTAssertEqual(h.backend.requests.map(\.scope.callID), [first, first, second])
+        XCTAssertEqual(h.backend.requests.map(\.scope.revision), [1, 2, 1])
+    }
+
+    func testQuietFinalSkipsOnlyTheExtraDebounce() async {
+        let h = MemoryCoordinatorHarness()
+        defer { h.close() }
+        h.coordinator.begin()
+        await h.stage("Original question", utteranceID: UUID())
+        XCTAssertTrue(h.backend.requests.isEmpty)
+        h.coordinator.updateTranscript("Complete question", utteranceID: UUID(), alreadySettled: true)
+        await h.drain()
+        XCTAssertEqual(h.clock.time, 0)
+        XCTAssertEqual(h.backend.requests.map(\.query), ["Complete question"])
+    }
+
     func testStartingAndInactiveTranscriptsNeverPerformAGenericRecall() async {
         let h = MemoryCoordinatorHarness()
         defer { h.close() }
@@ -199,7 +232,7 @@ final class GPTLiveMemoryCoordinatorTests: XCTestCase {
         var queries: [String] = []
         var readyToRevise: (() -> Void)?
         let coordinator = GPTLiveMemoryCoordinator(
-            lookup: { query, _, _ in queries.append(query); return "" },
+            lookup: { query, _, _, _ in queries.append(query); return "" },
             canUseMemory: { true },
             deliver: { _ in false },
             now: {
@@ -296,7 +329,7 @@ final class GPTLiveMemoryCoordinatorTests: XCTestCase {
         var maySend: GPTLiveMemoryCoordinator.Permission?
         var reply: CheckedContinuation<String, Error>?
         let coordinator = GPTLiveMemoryCoordinator(
-            lookup: { _, _, authorize in
+            lookup: { _, _, _, authorize in
                 maySend = authorize
                 return try await withCheckedThrowingContinuation {
                     reply = $0

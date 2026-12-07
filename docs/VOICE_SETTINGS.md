@@ -253,6 +253,14 @@ plugin or provider's answer must still fit whole. A provider with bounded voice
 recall support, such as the companion Nyx implementation, can choose complete
 source evidence within the smaller budget instead of returning a large block.
 
+Standalone acknowledgments such as “okay” or “好的” leave the recall slot free.
+On GA calls the full quiet timer already settles a transcript for recall. A
+bounded request carries the call's scoped identifier and current revision
+across reconnects when the host supports it. In Gateway Diagnostics, the
+call trace shows the interval from user transcript to the first assistant
+transcript and the lookup stages. The interval measures received text events
+and can differ from microphone stop to audible playback.
+
 Both ChatGPT-plan event sets (GA and frameless) use their existing quiet-context
 encoding; an API-key GPT-Live call uses the same transcript path. This adds no
 new billing path and does not rely on a `Recall:` marker or function tools.

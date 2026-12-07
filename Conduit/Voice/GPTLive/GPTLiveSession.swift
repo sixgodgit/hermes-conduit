@@ -422,7 +422,7 @@ final class GPTLiveSession {
             do { try await wait() } catch { return }
             guard !Task.isCancelled, let self, let current, self.peer === current else { return }
             self.userQuietTask = nil
-            if let done = self.turns.flushUserTurn() { self.process(done) }
+            if let done = self.turns.flushUserTurn(afterQuiet: true) { self.process(done) }
         }
     }
 

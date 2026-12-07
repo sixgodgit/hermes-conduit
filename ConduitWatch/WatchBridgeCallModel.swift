@@ -923,7 +923,7 @@ final class WatchBridgeCallModel: ObservableObject {
             lastModelWordsAt = now
             assistantLine += words
             caption = String(assistantLine.suffix(120))
-        case .turnDone(let role, let words):
+        case .turnDone(let role, let words, _):
             let text = words.trimmingCharacters(in: .whitespacesAndNewlines)
             if role == "user" {
                 userLine = ""

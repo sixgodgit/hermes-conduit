@@ -11,6 +11,7 @@
 //  A GPT-Live call's steps are its setup (#1611): what the session request
 //  carried, what the host says it applied, session.started, a briefing or
 //  opening sent after the start, who spoke first, drops and error codes.
+//  It also records transcript-to-transcript timing and memory lookup stages.
 //
 //  The last Read Aloud reading has a trace of its own (`readAloud`, issue
 //  1641): which voice read it, how its text was split, why each sentence

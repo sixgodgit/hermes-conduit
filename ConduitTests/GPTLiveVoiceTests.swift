@@ -1326,7 +1326,7 @@ extension VoiceConversationControllerTests {
         let lines = LiveCallTrace.shared.report?.components(separatedBy: "\n") ?? []
         XCTAssertEqual(lines.first, "Last GPT-Live call: steps")
         let labels = lines.dropFirst().map { $0.split(separator: " ", maxSplits: 1).last.map(String.init) ?? "" }
-        XCTAssertEqual(labels, [
+        XCTAssertEqual(Array(labels.dropLast()), [
             "Starting call",
             "Briefing sent after the start: 7 characters (1 piece, commentary)",
             "Opening asked for as a turn",
@@ -1334,6 +1334,7 @@ extension VoiceConversationControllerTests {
             "Appends before user speech: 1 commentary, 1 speakable",
             "User started speaking",
         ])
+        XCTAssertTrue(labels.last?.hasPrefix("First assistant transcript after user transcript (") == true)
 
         // The host took both: nothing more to say about them.
         let (applied, appliedSession, _, _) = makeGPTController(openingPrompt: "[greet]", clock: Date.init)

@@ -697,7 +697,10 @@ put in the call's instructions at the start, and recalled during the call.
 Phone GPT-Live also schedules optional read-only lookups from stable user
 transcripts after the user's turn ends, while memory sharing and the call's
 provider allow it. On phone GA calls, assistant speech can interrupt a question
-without ending its transcript. Local read-back requests stay in Conduit.
+without ending its transcript. The full user quiet timer already settles the
+words for recall. Local read-back requests and standalone acknowledgments stay
+out of lookup. Reconnecting preserves the call's recall scope and revision
+sequence, and starting a different call creates a new scope.
 
 **Siblings:** Gemini Live · Qwen Live · Grok Live · GPT-Live (phone/iPad startup facts plus transcript-driven automatic recall,
 no function tool) · the Apple Watch's calls (the phone reads the memory when it
@@ -726,6 +729,7 @@ Settings captions · docs/VOICE_SETTINGS.md · notifier/README.md (Memory for vo
 - The start gets Hermes' built-in MEMORY.md and USER.md snapshot, at most 8,000 characters. An external provider (Honcho, Mem0, Holographic and the rest) is reached through recall, never through its standard prompt block (system_prompt_block(), which mostly describes tools the voice model can't call), and never through a recall Conduit runs at the start (Eric 2026-11-20: not worth the latency).
 - A provider with the optional `voice_prompt_block()` method (not Hermes' interface; Nyx 7.24.1 has it) adds its own facts at the start, ahead of whole lines of the built-in notes in the same 8,000 characters. If it fails, answers something other than text or takes over 3 seconds, the start gets the built-in snapshot alone (Eric 2026-11-20, carrying notifier #937 by sixgodgit).
 - The routes never write to memory; a saved call is written once it ends, as a chat is (see Ending a call and what gets saved).
+- The phone sends a random call identifier and a turn revision on bounded GPT-Live reads. The notifier scopes the provider's session to that call. Older plugins may ignore these fields. Gateway Diagnostics records lookup stages and elapsed time between transcript events without including the spoken words or identifier.
 
 **Open gaps**
 - GPT-Live has no function recall tool. Phone automatic reads add bounded reference context but cannot pause generation or prove it was used before the first answer.

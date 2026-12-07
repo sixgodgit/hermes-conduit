@@ -77,7 +77,7 @@ enum GPTLiveProtocol {
         /// A fragment of what the model is saying.
         case outputTranscript(String)
         /// A finished turn with its whole transcript.
-        case turnDone(role: String, transcript: String)
+        case turnDone(role: String, transcript: String, afterUserQuiet: Bool = false)
         /// The model handed work to the client. `text` is what the item
         /// carried, often empty: the request is then in the transcript.
         case delegation(id: String, text: String)
@@ -274,7 +274,7 @@ enum GPTLiveProtocol {
                 return [done, event]
             case .sessionClosed:
                 return [flushUserTurn(), flushAssistantTurn()].compactMap { $0 } + [event]
-            case .turnDone(let role, _):
+            case .turnDone(let role, _, _):
                 // An explicit completion owns its speaker's text. On Watch
                 // this also preserves the existing single open turn rule.
                 if !keepsUserTurnAcrossAssistantSpeech || role == "user" { userText = nil }
@@ -290,10 +290,10 @@ enum GPTLiveProtocol {
             flushUserTurn() ?? flushAssistantTurn()
         }
 
-        mutating func flushUserTurn() -> ServerEvent? {
+        mutating func flushUserTurn(afterQuiet: Bool = false) -> ServerEvent? {
             guard let userText else { return nil }
             self.userText = nil
-            return .turnDone(role: "user", transcript: userText)
+            return .turnDone(role: "user", transcript: userText, afterUserQuiet: afterQuiet)
         }
 
         mutating func flushAssistantTurn() -> ServerEvent? {

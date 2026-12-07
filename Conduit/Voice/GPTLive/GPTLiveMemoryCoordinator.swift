@@ -12,10 +12,15 @@ import Foundation
 @MainActor
 final class GPTLiveMemoryCoordinator {
     typealias Permission = @MainActor @Sendable () -> Bool
-    typealias Lookup = @MainActor (String, Int, @escaping Permission) async throws -> String
+    typealias Lookup = @MainActor (String, Int, TurnScope, @escaping Permission) async throws -> String
     typealias Delivery = @MainActor (String) -> Bool
     typealias Now = @MainActor () -> TimeInterval
     typealias Sleep = @MainActor (TimeInterval) async throws -> Void
+
+    struct TurnScope: Equatable, Sendable {
+        let callID: UUID
+        let revision: UInt64
+    }
 
     /// One whole append only: the session's Bool also means partial success
     /// for a multi-piece append, which is not sufficient for memory evidence.
@@ -41,7 +46,7 @@ final class GPTLiveMemoryCoordinator {
 
     private struct Candidate: Equatable {
         let generation: UInt64
-        let revision: UInt64
+        let scope: TurnScope
         let utteranceID: UUID
         let query: String
     }
@@ -66,6 +71,7 @@ final class GPTLiveMemoryCoordinator {
     private let failureCooldownSeconds: TimeInterval
 
     private var active = false
+    private var callID: UUID?
     private var generation: UInt64 = 0
     private var revision: UInt64 = 0
     private var currentUtteranceID: UUID?
@@ -120,8 +126,10 @@ final class GPTLiveMemoryCoordinator {
 
     /// A ready call may listen for queries. Starting it does not itself
     /// perform a generic recall or retain the preceding call's text.
-    func begin() {
+    func begin(callID: UUID = UUID()) {
         clearContent()
+        if self.callID != callID { revision = 0 }
+        self.callID = callID
         active = true
         lastOutcome = nil
     }
@@ -142,8 +150,8 @@ final class GPTLiveMemoryCoordinator {
 
     /// `utteranceID` belongs to the local user entry, not its text: asking
     /// the identical question again later is a new revision and lookup.
-    func updateTranscript(_ cumulativeText: String, utteranceID: UUID) {
-        guard active else { return }
+    func updateTranscript(_ cumulativeText: String, utteranceID: UUID, alreadySettled: Bool = false) {
+        guard active, let callID else { return }
         guard canUseMemory() else {
             invalidate()
             return
@@ -165,11 +173,12 @@ final class GPTLiveMemoryCoordinator {
         if currentUtteranceID == utteranceID, current?.query == query { return }
         discardRevision(utteranceID: utteranceID)
         guard !query.isEmpty else { return }
-        let candidate = Candidate(generation: generation, revision: revision,
+        let candidate = Candidate(generation: generation, scope: TurnScope(callID: callID, revision: revision),
                                   utteranceID: utteranceID, query: query)
         current = candidate
         let sleep = self.sleep
-        let delay = debounceSeconds
+        // The GA quiet timer already sat through a full user pause.
+        let delay = alreadySettled ? 0 : debounceSeconds
         debounceTask = Task { @MainActor [weak self] in
             do { try await sleep(delay) } catch { return }
             guard !Task.isCancelled, let self, self.isCurrent(candidate) else { return }
@@ -195,7 +204,6 @@ final class GPTLiveMemoryCoordinator {
 
     private func clearContent() {
         generation &+= 1
-        revision = 0
         currentUtteranceID = nil
         current = nil
         pending = nil
@@ -249,7 +257,7 @@ final class GPTLiveMemoryCoordinator {
         lookupTask = Task { @MainActor [weak self] in
             guard let id = self?.dispatch(candidate) else { return }
             do {
-                let text = try await lookup(candidate.query, payloadLimit) { [weak self] in
+                let text = try await lookup(candidate.query, payloadLimit, candidate.scope) { [weak self] in
                     self?.maySend(id: id) == true
                 }
                 self?.completed(id: id, result: .success(text))

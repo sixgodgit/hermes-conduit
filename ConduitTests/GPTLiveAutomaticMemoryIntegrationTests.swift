@@ -53,7 +53,8 @@ final class GPTLiveAutomaticMemoryIntegrationTests: XCTestCase {
         }
     }
 
-    private func makeGACall(lookup: @escaping GPTLiveConversationController.AutomaticMemoryLookup)
+    private func makeGACall(memoryDebounceSeconds: TimeInterval = 0,
+                            lookup: @escaping GPTLiveConversationController.AutomaticMemoryLookup)
         -> (controller: GPTLiveConversationController, peer: FakeGPTLivePeer, quiet: UserQuietWait) {
         let client = FakeGPTLiveClient()
         client.answerResult = .success(GPTLiveSessionAnswer(sessionID: "ga", sdp: "v=0 answer", gaEvents: true))
@@ -64,7 +65,7 @@ final class GPTLiveAutomaticMemoryIntegrationTests: XCTestCase {
         let controller = GPTLiveConversationController(
             makeSession: { _ in session }, availability: { try await client.availability() },
             briefing: { "[rules]" }, supervisor: supervisor,
-            memoryLookup: lookup, memoryAllowed: { true }, memoryDebounceSeconds: 0,
+            memoryLookup: lookup, memoryAllowed: { true }, memoryDebounceSeconds: memoryDebounceSeconds,
             requestPermission: { true }, headsetMute: HeadsetMicrophoneMute(system: FakeSystemInputMute())
         )
         return (controller, peer, quiet)
@@ -90,7 +91,7 @@ final class GPTLiveAutomaticMemoryIntegrationTests: XCTestCase {
         ]
         for wire in events {
             var queries: [String] = []
-            let h = Harness { query, budget, _ in
+            let h = Harness { query, budget, _, _ in
                 queries.append(query)
                 XCTAssertLessThan(budget, GPTLiveProtocol.contextAppendMaxBytes)
                 return "I am allergic to peanuts, but peanut oil is unassessed."
@@ -119,7 +120,7 @@ final class GPTLiveAutomaticMemoryIntegrationTests: XCTestCase {
 
     func testInterleavedAssistantSpeechDoesNotSplitTheUserRecallQuery() async throws {
         var queries: [String] = []
-        let (controller, peer, quiet) = makeGACall { query, _, _ in
+        let (controller, peer, quiet) = makeGACall(memoryDebounceSeconds: 60) { query, _, _, _ in
             queries.append(query)
             return "I am allergic to peanuts."
         }
@@ -144,7 +145,7 @@ final class GPTLiveAutomaticMemoryIntegrationTests: XCTestCase {
 
     func testInterruptedGAReadBackStaysLocal() async throws {
         var queries: [String] = []
-        let (controller, peer, quiet) = makeGACall { query, _, _ in
+        let (controller, peer, quiet) = makeGACall { query, _, _, _ in
             queries.append(query)
             return ""
         }
@@ -168,7 +169,7 @@ final class GPTLiveAutomaticMemoryIntegrationTests: XCTestCase {
 
     func testFinalTranscriptReplacesTheAccumulatedFragments() async throws {
         var queries: [String] = []
-        let h = Harness { query, _, _ in queries.append(query); return "I am allergic to peanuts." }
+        let h = Harness { query, _, _, _ in queries.append(query); return "I am allergic to peanuts." }
         await h.controller.start()
         defer { h.controller.stop() }
         h.session.becomeReady()
@@ -180,7 +181,7 @@ final class GPTLiveAutomaticMemoryIntegrationTests: XCTestCase {
 
     func testReadBackWaitsForClassificationAndStaysOutOfMemoryRecall() async throws {
         var queries: [String] = []
-        let h = Harness { query, _, _ in queries.append(query); return "" }
+        let h = Harness { query, _, _, _ in queries.append(query); return "" }
         await h.controller.start()
         defer { h.controller.stop() }
         h.session.becomeReady()
@@ -198,7 +199,7 @@ final class GPTLiveAutomaticMemoryIntegrationTests: XCTestCase {
 
     func testStreamedWordsPastTheCapAreNeverRecalledAndTheNextTurnStillIs() async throws {
         var queries: [String] = []
-        let h = Harness { query, _, _ in queries.append(query); return "I am allergic to peanuts." }
+        let h = Harness { query, _, _, _ in queries.append(query); return "I am allergic to peanuts." }
         await h.controller.start()
         defer { h.controller.stop() }
         h.session.becomeReady()
@@ -217,7 +218,7 @@ final class GPTLiveAutomaticMemoryIntegrationTests: XCTestCase {
 
     func testFinalOnlyUserTurnIsRecalledWithoutAssistantOrDelegation() async throws {
         var queries: [String] = []
-        let h = Harness { query, _, _ in queries.append(query); return "我的邮箱是 owner@example.com。" }
+        let h = Harness { query, _, _, _ in queries.append(query); return "我的邮箱是 owner@example.com。" }
         await h.controller.start()
         h.session.becomeReady()
         h.session.onEvent?(.turnDone(role: "user", transcript: "我的邮箱是什么？"))
@@ -226,11 +227,27 @@ final class GPTLiveAutomaticMemoryIntegrationTests: XCTestCase {
         h.controller.stop()
     }
 
+    func testStandaloneAcknowledgmentsLeaveTheRecallSlotFree() async throws {
+        var queries: [String] = []
+        let h = Harness { query, _, _, _ in queries.append(query); return "" }
+        await h.controller.start()
+        defer { h.controller.stop() }
+        h.session.becomeReady()
+        for acknowledgment in ["好的。", "嗯！", "Thanks!"] {
+            h.session.onEvent?(.turnDone(role: "user", transcript: acknowledgment))
+            await drain()
+        }
+        XCTAssertTrue(queries.isEmpty)
+        h.session.onEvent?(.turnDone(role: "user", transcript: "好的，我把钥匙放哪了？"))
+        try await settle { queries.count == 1 }
+        XCTAssertEqual(queries, ["好的，我把钥匙放哪了？"])
+    }
+
     func testMemoryDisabledNeverCallsBackendAndWithdrawalDropsPendingResult() async throws {
         var allowed = false
         var requests = 0
         var answer: CheckedContinuation<String, Error>?
-        let h = Harness(allowed: { allowed }) { _, _, _ in
+        let h = Harness(allowed: { allowed }) { _, _, _, _ in
             requests += 1
             return try await withCheckedThrowingContinuation { answer = $0 }
         }
@@ -262,7 +279,7 @@ final class GPTLiveAutomaticMemoryIntegrationTests: XCTestCase {
             makeSession: { _ in let session = FakeGPTLiveSessionControl(); sessions.append(session); return session },
             availability: { .available(model: "gpt-live-1-codex", voice: "cove") },
             briefing: { "[rules]" }, supervisor: supervisor,
-            memoryLookup: { _, _, _ in try await withCheckedThrowingContinuation { answer = $0 } },
+            memoryLookup: { _, _, _, _ in try await withCheckedThrowingContinuation { answer = $0 } },
             memoryAllowed: { true }, memoryDebounceSeconds: 0,
             requestPermission: { true }, headsetMute: HeadsetMicrophoneMute(system: FakeSystemInputMute())
         )
@@ -288,7 +305,7 @@ final class GPTLiveAutomaticMemoryIntegrationTests: XCTestCase {
     func testControllerConnectingTransitionRetiresItsOldMemoryGeneration() async throws {
         var answer: CheckedContinuation<String, Error>?
         var requests = 0
-        let h = Harness { _, _, _ in
+        let h = Harness { _, _, _, _ in
             requests += 1
             return try await withCheckedThrowingContinuation { answer = $0 }
         }
@@ -318,11 +335,15 @@ final class GPTLiveAutomaticMemoryIntegrationTests: XCTestCase {
             reads.append((path, body ?? [:], timeout))
             return ["ok": true, "available": true, "results": result]
         }
-        let received = try await client.recallMemory(query: "我对什么过敏？", maxUTF8Bytes: 400)
+        let turn = GPTLiveMemoryCoordinator.TurnScope(callID: UUID(), revision: 3)
+        let received = try await client.recallMemory(query: "我对什么过敏？", maxUTF8Bytes: 400, turn: turn)
         XCTAssertEqual(received, result, "A multiline condition must not be trimmed or split")
         XCTAssertTrue(reads[0].path.contains("profile=bot-profile"))
         XCTAssertEqual(reads[0].body["max_utf8_bytes"] as? Int, 400)
         XCTAssertEqual(reads[0].body["timeout_ms"] as? Int, 750)
+        let scope = try XCTUnwrap(reads[0].body["voice_turn"] as? [String: Any])
+        XCTAssertEqual(scope["call_id"] as? String, turn.callID.uuidString)
+        XCTAssertEqual(scope["revision"] as? UInt64, 3)
         XCTAssertEqual(reads[0].timeout, 2_000)
     }
 
@@ -340,6 +361,7 @@ final class GPTLiveAutomaticMemoryIntegrationTests: XCTestCase {
         XCTAssertEqual(reads[1].body["query"] as? String, "peanuts")
         XCTAssertNil(reads[1].body["max_utf8_bytes"])
         XCTAssertNil(reads[1].body["timeout_ms"])
+        XCTAssertNil(reads[1].body["voice_turn"])
         XCTAssertEqual(reads[1].timeout, GeminiLiveTokenClient.memoryRecallTimeoutMilliseconds)
     }
 
@@ -355,7 +377,9 @@ final class GPTLiveAutomaticMemoryIntegrationTests: XCTestCase {
         var time: TimeInterval = 0
         var delivered: [String] = []
         let coordinator = GPTLiveMemoryCoordinator(
-            lookup: { query, budget, _ in try await client.recallMemory(query: query, maxUTF8Bytes: budget) },
+            lookup: { query, budget, turn, _ in
+                try await client.recallMemory(query: query, maxUTF8Bytes: budget, turn: turn)
+            },
             canUseMemory: { true },
             deliver: { delivered.append($0); return true },
             now: { time }, debounceSeconds: 0
