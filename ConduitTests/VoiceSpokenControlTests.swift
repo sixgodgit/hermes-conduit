@@ -27,13 +27,13 @@ final class VoiceSpokenCommandMatchingTests: XCTestCase {
         defer { standardDefaults.removeObject(forKey: AppLanguageStore.defaultsKey) }
 
         standardDefaults.set("en", forKey: AppLanguageStore.defaultsKey)
-        XCTAssertEqual(VoiceSpokenCommandDefaults.stopPhrases, ["stop", "stop talking", "be quiet"])
+        XCTAssertEqual(VoiceSpokenCommandDefaults.stopPhrases, ["stop", "stop talking", "be quiet", "stop playback"])
         XCTAssertEqual(VoiceSpokenCommandDefaults.endConversationPhrases, ["goodbye", "bye", "end conversation", "that's all"])
 
         standardDefaults.set("zh-Hans", forKey: AppLanguageStore.defaultsKey)
-        XCTAssertEqual(VoiceSpokenCommandDefaults.stopPhrases, ["停止", "别说了", "不要说了"])
+        XCTAssertEqual(VoiceSpokenCommandDefaults.stopPhrases, ["停止", "别说了", "不要说了", "停止播报"])
         XCTAssertEqual(VoiceSpokenCommandDefaults.endConversationPhrases, ["再见", "拜拜", "结束对话", "就这样吧"])
-        XCTAssertEqual(VoiceProfilePreferences().resolvedSpokenStopPhrases, ["停止", "别说了", "不要说了"])
+        XCTAssertEqual(VoiceProfilePreferences().resolvedSpokenStopPhrases, ["停止", "别说了", "不要说了", "停止播报"])
 
         standardDefaults.set("ja", forKey: AppLanguageStore.defaultsKey)
         XCTAssertTrue(VoiceSpokenCommandDefaults.stopPhrases.contains("ストップ"))

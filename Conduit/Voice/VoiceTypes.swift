@@ -63,7 +63,7 @@ struct VoiceProviderDescriptor: Codable, Equatable, Identifiable {
 /// talking|be quiet"), so a new language brings its own phrases the same
 /// way it brings its strings.
 enum VoiceSpokenCommandDefaults {
-    static let englishStopPhrases = VoiceSpokenCommands.previousDefaultStopPhrases
+    static let englishStopPhrases = VoiceSpokenCommands.previousDefaultStopPhrases + ["stop playback"]
     static let englishEndConversationPhrases = VoiceSpokenCommands.previousDefaultEndConversationPhrases
 
     static var stopPhrases: [String] {

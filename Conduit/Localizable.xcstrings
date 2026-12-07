@@ -19836,7 +19836,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "stop|stop talking|be quiet"
+            "value" : "stop|stop talking|be quiet|stop playback"
           }
         },
         "es" : {
@@ -19902,13 +19902,13 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "停止|别说了|不要说了"
+            "value" : "停止|别说了|不要说了|停止播报"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "停止|別說了|不要說了"
+            "value" : "停止|別說了|不要說了|停止播報"
           }
         }
       }

@@ -81,6 +81,7 @@ final class VoiceConversationController: ObservableObject {
     private let capture: AudioCaptureService
     private let playback: SpeechPlaybackService
     private let deviceTranscriber: DeviceSpeechTranscriptionService
+    private let quickReplySynthesizer: OnDeviceSpeechSynthesizing?
     private var gateway: VoiceGatewayService?
     /// Decides whether acoustic barge-in is safe while Hermes speaks.
     /// Production reads the live AVAudioSession route; tests inject a fixed
@@ -144,6 +145,7 @@ final class VoiceConversationController: ObservableObject {
     private var captureEventsTask: Task<Void, Never>?
     private enum SpeechQueueItem: Equatable {
         case text(String)
+        case onDeviceReply(String, language: String)
         /// The end of an acknowledgement: its stream finishes here.
         case boundary
     }
@@ -245,6 +247,7 @@ final class VoiceConversationController: ObservableObject {
         capture: AudioCaptureService? = nil,
         playback: SpeechPlaybackService? = nil,
         deviceTranscriber: DeviceSpeechTranscriptionService? = nil,
+        quickReplySynthesizer: OnDeviceSpeechSynthesizing? = nil,
         gateway: VoiceGatewayService? = nil,
         configuration: Configuration = Configuration(),
         routePolicyProvider: (@MainActor () -> VoiceBargeInRoutePolicy)? = nil,
@@ -260,6 +263,7 @@ final class VoiceConversationController: ObservableObject {
         self.capture = capture
         self.playback = playback ?? AVSpeechPlaybackService()
         self.deviceTranscriber = deviceTranscriber ?? AppleOnDeviceSpeechTranscriber()
+        self.quickReplySynthesizer = quickReplySynthesizer
         self.gateway = gateway
         self.configuration = configuration
         speechDetector = VoiceSpeechDetector(constants: configuration.speechDetector)
@@ -1444,6 +1448,7 @@ final class VoiceConversationController: ObservableObject {
                 // bookkeeping that terminal would have closed ends here.
                 // A Stop with no turn of this conversation's running still
                 // cancels whatever runs in the chat, without the orphan retry.
+                playback.stop()
                 let turnStillRunning = isAwaitingVoiceAssistant
                 isAwaitingVoiceAssistant = false
                 awaitedAssistantResponseStarted = false
@@ -1451,7 +1456,6 @@ final class VoiceConversationController: ObservableObject {
                 endApprovalNotice()
                 if turnStillRunning { await cancelRetiredTurn() } else { _ = await interrupt() }
                 guard isCurrent(generation) else { return }
-                playback.stop()
                 await startListening()
                 return
             }
@@ -1466,6 +1470,11 @@ final class VoiceConversationController: ObservableObject {
                 // the job still started, only the confirmation is dropped.
                 guard isCurrent(generation), state == .thinking else { return }
                 speakLocalNotice(reply)
+                return
+            }
+            if !steering, !isAwaitingVoiceAssistant, preferences.resolvedTranscriptionMode == .appleOnDevice,
+               let reply = ClassicVoiceQuickReply.answer(to: transcript) {
+                speakLocalNotice(reply.text, onDeviceLanguage: reply.language)
                 return
             }
             state = .thinking
@@ -2259,7 +2268,7 @@ final class VoiceConversationController: ObservableObject {
     /// then continues exactly like a finished assistant reply (relisten, or
     /// settle when continuous conversation is off). No Hermes turn exists,
     /// so assistant events stay unowned throughout.
-    private func speakLocalNotice(_ text: String) {
+    private func speakLocalNotice(_ text: String, onDeviceLanguage: String? = nil) {
         conversationTranscript.append(
             VoiceConversationTranscriptEntry(speaker: .assistant, text: text)
         )
@@ -2270,7 +2279,9 @@ final class VoiceConversationController: ObservableObject {
         }
         cancelSpeechDrainAndStream()
         clearSpeechQueue()
-        if !isOutputMuted { speechDeltas.append(.text(text)) }
+        if !isOutputMuted {
+            speechDeltas.append(onDeviceLanguage.map { .onDeviceReply(text, language: $0) } ?? .text(text))
+        }
         assistantFinished = true
         startSpeechDrainIfNeeded()
     }
@@ -2343,22 +2354,24 @@ final class VoiceConversationController: ObservableObject {
                 playback.ownershipIntent = .conversationPlayback
                 // Read Aloud's speed setting never applies to conversations.
                 playback.playbackRate = 1
-                let openedStream = try await gateway.openSpeechStream(
-                    onStart: { [weak self] rate in
-                        guard let self,
-                              self.isSpeechDrainCurrent(operation: operation, revision: revision),
-                              !self.isOutputMuted else { return }
-                        try self.playback.start(sampleRate: rate)
-                        self.state = .speaking
-                        self.applyPlaybackCapturePolicy()
-                    },
-                    onPCM16: { [weak self] data, rate in
-                        guard let self,
-                              self.isSpeechDrainCurrent(operation: operation, revision: revision),
-                              !self.isOutputMuted else { return }
-                        _ = try self.playback.enqueuePCM16(data, sampleRate: rate)
-                    },
-                    onEncodedAudio: { [weak self] data in
+                let onStart: @MainActor (Double) throws -> Void = { [weak self] rate in
+                    guard let self, self.isSpeechDrainCurrent(operation: operation, revision: revision),
+                          !self.isOutputMuted else { return }
+                    try self.playback.start(sampleRate: rate)
+                    self.state = .speaking
+                    self.applyPlaybackCapturePolicy()
+                }
+                let onPCM16: @MainActor (Data, Double) throws -> Void = { [weak self] data, rate in
+                    guard let self, self.isSpeechDrainCurrent(operation: operation, revision: revision),
+                          !self.isOutputMuted else { return }
+                    _ = try self.playback.enqueuePCM16(data, sampleRate: rate)
+                }
+                let openedStream: VoiceSpeechStream
+                if case .onDeviceReply(_, let language)? = speechDeltas.first {
+                    openedStream = OnDeviceSpeechStream(synthesizer: quickReplySynthesizer, fallbackLanguage: nil,
+                                                        knownLanguage: language, onStart: onStart, onPCM16: onPCM16)
+                } else {
+                    openedStream = try await gateway.openSpeechStream(onStart: onStart, onPCM16: onPCM16) { [weak self] data in
                         guard let self,
                               self.isSpeechDrainCurrent(operation: operation, revision: revision),
                               !self.isOutputMuted else { return }
@@ -2366,7 +2379,7 @@ final class VoiceConversationController: ObservableObject {
                         self.state = .speaking
                         self.applyPlaybackCapturePolicy()
                     }
-                )
+                }
                 guard isSpeechDrainCurrent(operation: operation, revision: revision) else {
                     openedStream.cancel()
                     return
@@ -2375,7 +2388,7 @@ final class VoiceConversationController: ObservableObject {
             }
             while !speechDeltas.isEmpty, let speechStream, !isOutputMuted {
                 switch speechDeltas.removeFirst() {
-                case .text(let text):
+                case .text(let text), .onDeviceReply(let text, _):
                     try await speechStream.append(text)
                 case .boundary:
                     reachedBoundary = true

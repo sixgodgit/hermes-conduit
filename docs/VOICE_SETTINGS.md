@@ -18,6 +18,21 @@ phrase, spoken controls and the voice models. Each setting has one place;
 the page has no Advanced fold. Conduit for desktop has the same sections in
 the same order, leaving out what a computer doesn't have.
 
+## Quick replies in Classic Voice
+
+With **Listens with** set to **On this iPhone**, an open Classic Voice
+conversation can answer a short question about the current time or today's
+date, such as “What time is it?” or “今天几号？”. The phone uses its current
+time zone and speaks the answer on device. The result appears only in the
+voice transcript. A question with more context, such as “What time is it in
+London?”, goes to Hermes as usual.
+
+With **Push to talk** on, release the button to finish the question right
+away. Hands-free listening keeps the usual pause for you to finish speaking.
+The built-in Stop phrases include “stop playback”, “停止播报” and “停止播報”
+in the corresponding app languages. Classic stops its audio as soon as it
+recognizes the whole command, then handles the chat interruption.
+
 ## Speaking with an OpenAI-compatible service
 
 Speaks with's **OpenAI-compatible service** sends Classic's and Read Aloud's

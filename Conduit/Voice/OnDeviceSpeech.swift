@@ -79,12 +79,14 @@ final class OnDeviceSpeechStream: VoiceSpeechStream {
     init(
         synthesizer: OnDeviceSpeechSynthesizing? = nil,
         fallbackLanguage: String? = OnDeviceSpeechStream.appLanguage,
+        knownLanguage: String? = nil,
         onStart: @escaping @MainActor (Double) throws -> Void,
         onPCM16: @escaping @MainActor (Data, Double) throws -> Void
     ) {
         self.synthesizer = synthesizer ?? SystemSpeechSynthesizer()
         traceRun = LiveCallTrace.readAloud.run
         self.fallbackLanguage = fallbackLanguage
+        language = knownLanguage
         self.onStart = onStart
         self.onPCM16 = onPCM16
     }
